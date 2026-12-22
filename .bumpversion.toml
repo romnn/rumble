@@ -1,0 +1,18 @@
+[tool.bumpversion]
+current_version = "0.3.0"
+commit = true
+tag = true
+pre_commit_hooks = [
+  # Refresh workspace package versions without updating dependencies.
+  "cargo metadata --offline --format-version 1 >/dev/null"
+]
+# The bump commit carries the lockfile that the hook rewrites and the changelog section.
+additional_files = [
+  "CHANGELOG.md",
+  "Cargo.lock"
+]
+
+[[tool.bumpversion.files]]
+filename = "Cargo.toml"
+search = "version = \"{current_version}\""
+replace = "version = \"{new_version}\""

@@ -1,0 +1,3 @@
+# Propose only releases at least 7 days old, so that a broken or compromised release
+# has time to surface before this repository adopts it.
+min-age = "7d"

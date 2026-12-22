@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+dist: goreleaser-dist
+
+builds:
+    - id: &bin rustle
+      builder: rust
+      binary: *bin
+      tool: cargo
+      command: zigbuild
+      # rustle talks to PulseAudio over its Unix socket and ships for Linux only.
+      targets:
+          - x86_64-unknown-linux-musl
+          - aarch64-unknown-linux-musl
+      flags: ["--release", "--package=rustle"]
+
+archives:
+    - id: *bin
+      ids: [*bin]
+      formats: ["tar.gz"]
+      name_template: "{{ .Binary }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+      files: [LICENSE]
+
+checksum:
+    name_template: "checksums.txt"
+
+changelog:
+    use: github
+    filters:
+        exclude: ["^ci:", "^docs:", "^test:"]
+
+homebrew_casks:
+    - name: *bin
+      ids: [*bin]
+      description: "Keeps speakers from falling asleep by playing an inaudible tone."
+      custom_block: |
+          os linux: "linux"
+          depends_on :linux
+      directory: Casks
+      commit_author:
+          name: romnn
+          email: contact@romnn.com
+      repository:
+          owner: romnn
+          name: homebrew-tap
+          branch: main
+          token: "{{ .Env.TAP_GITHUB_TOKEN }}"
+          pull_request:
+              enabled: false
+
+release:
+    draft: false
