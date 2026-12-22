@@ -1,8 +1,8 @@
-# rustle
+# rumble
 
 Keeps speakers awake by playing an inaudible tone through PulseAudio or PipeWire.
 
-- `crates/rustle/src/main.rs` holds the options and the loop, `audio.rs` the audio server, and
+- `crates/rumble/src/main.rs` holds the options and the loop, `audio.rs` the audio server, and
   `tone.rs` the wave.
 - Read `adr/` before changing a recorded decision, and write a new ADR to supersede it.
 - The command line is the user-facing surface: a patch release keeps every flag and default.

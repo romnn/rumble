@@ -28,7 +28,7 @@ pub(crate) struct Server {
 impl Server {
     pub(crate) fn connect() -> eyre::Result<Self> {
         let client =
-            Client::from_env(c"rustle").wrap_err("failed to connect to the audio server")?;
+            Client::from_env(c"rumble").wrap_err("failed to connect to the audio server")?;
         Ok(Self { client })
     }
 

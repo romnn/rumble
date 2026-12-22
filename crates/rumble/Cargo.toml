@@ -1,5 +1,5 @@
 [package]
-name = "rustle"
+name = "rumble"
 description = "Keeps speakers from falling asleep by playing an inaudible tone"
 version.workspace = true
 edition.workspace = true

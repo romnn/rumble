@@ -10,8 +10,8 @@ runtime. A static musl binary cannot load such a plugin at all.
 
 ## Decision
 
-rustle reaches the audio server through the `pulseaudio` crate, which speaks PulseAudio's protocol
-over its Unix socket without any C library. PipeWire serves the same protocol. rustle therefore
+rumble reaches the audio server through the `pulseaudio` crate, which speaks PulseAudio's protocol
+over its Unix socket without any C library. PipeWire serves the same protocol. rumble therefore
 ships for Linux only, as static musl binaries for x86-64 and ARM.
 
 ## Consequences

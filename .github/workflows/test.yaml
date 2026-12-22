@@ -18,7 +18,7 @@ env:
 
 jobs:
     test:
-        # rustle ships for Linux only.
+        # rumble ships for Linux only.
         runs-on: ubuntu-24.04
         timeout-minutes: 30
         steps:

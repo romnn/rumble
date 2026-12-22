@@ -8,8 +8,8 @@ edition = "2024"
 authors = ["Rasmus Kirk", "romnn <contact@romnn.com>"]
 license = "GPL-3.0-only"
 readme = "README.md"
-repository = "https://github.com/romnn/rustle"
-# The name belongs to the upstream project on crates.io, so releases ship through Homebrew only.
+repository = "https://github.com/romnn/rumble"
+# Another project owns the name on crates.io, so releases ship through Homebrew only.
 publish = false
 
 [workspace.dependencies]
@@ -59,7 +59,7 @@ struct_excessive_bools = "allow"
 install_missing_targets = true
 dedupe = true
 aggregate_targets = false
-# rustle talks to PulseAudio over its Unix socket and ships for Linux only.
+# rumble talks to PulseAudio over its Unix socket and ships for Linux only.
 # The musl target covers the allocator that only the released binaries use.
 targets = [
   "x86_64-unknown-linux-gnu",

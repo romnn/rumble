@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn listens_only_when_silence_matters() {
         let listens = |args: &[&str]| {
-            Args::try_parse_from(["rustle"].iter().chain(args))
+            Args::try_parse_from(["rumble"].iter().chain(args))
                 .unwrap()
                 .listens()
         };
@@ -210,8 +210,8 @@ mod tests {
 
     #[test]
     fn refuses_a_length_that_is_no_duration() {
-        assert!(Args::try_parse_from(["rustle", "-d", "-1"]).is_err());
-        assert!(Args::try_parse_from(["rustle", "-d=-1"]).is_err());
-        assert!(Args::try_parse_from(["rustle", "-i", "0"]).is_err());
+        assert!(Args::try_parse_from(["rumble", "-d", "-1"]).is_err());
+        assert!(Args::try_parse_from(["rumble", "-d=-1"]).is_err());
+        assert!(Args::try_parse_from(["rumble", "-i", "0"]).is_err());
     }
 }
