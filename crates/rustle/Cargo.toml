@@ -1,0 +1,25 @@
+[package]
+name = "rustle"
+description = "Keeps speakers from falling asleep by playing an inaudible tone"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+readme.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap.workspace = true
+color-eyre.workspace = true
+env_logger.workspace = true
+futures.workspace = true
+log.workspace = true
+pulseaudio.workspace = true
+sysinfo.workspace = true
+
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc.workspace = true
+
+[lints]
+workspace = true

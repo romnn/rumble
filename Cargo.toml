@@ -1,18 +1,74 @@
-[package]
-name = "rustle"
-description = "Keep your digital speakers from sleeping, using low sound signals"
-homepage = "https://github.com/rasmus-kirk/rustle"
-repository = "https://github.com/rasmus-kirk/rustle"
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
 version = "0.3.0"
 edition = "2024"
-license = "GPL-3.0"
+authors = ["Rasmus Kirk", "romnn <contact@romnn.com>"]
+license = "GPL-3.0-only"
+readme = "README.md"
+repository = "https://github.com/romnn/rustle"
+# The name belongs to the upstream project on crates.io, so releases ship through Homebrew only.
+publish = false
 
-[dependencies]
-rodio = "0.21"
-clap = { version = "4.5", features = ["derive"] }
-anyhow = "1"
-log = "0.4"
+[workspace.dependencies]
+clap = { version = "4", features = ["derive"] }
+color-eyre = "0.6"
 env_logger = "0.11"
-libpulse-binding = "2.30.1"
-libpulse-simple-binding = "2.29.0"
-sysinfo = "0"
+futures = "0.3"
+log = "0.4"
+mimalloc = "0"
+pulseaudio = "0.3"
+sysinfo = { version = "0.38", default-features = false, features = ["system"] }
+
+# The fastest binary at the cost of build time: the whole program is optimized as one unit, across
+# crate boundaries. Panics still unwind, so a panicking thread or task does not abort the process.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
+[workspace.lints.rust]
+warnings = { level = "warn", priority = -1 }
+unsafe_code = "deny"
+unused_must_use = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+unimplemented = "deny"
+todo = "deny"
+dbg_macro = "deny"
+indexing_slicing = "deny"
+missing_errors_doc = "warn"
+await_holding_lock = "deny"
+self_named_module_files = "deny" # a module with submodules lives in foo/mod.rs, never foo.rs + foo/
+allow_attributes_without_reason = "deny" # every #[allow] must carry reason = "..."
+
+# Allowed
+map_unwrap_or = "allow"
+assigning_clones = "allow"
+struct_excessive_bools = "allow"
+
+[workspace.metadata.cargo-fc]
+install_missing_targets = true
+dedupe = true
+aggregate_targets = false
+# rustle talks to PulseAudio over its Unix socket and ships for Linux only.
+# The musl target covers the allocator that only the released binaries use.
+targets = [
+  "x86_64-unknown-linux-gnu",
+  "x86_64-unknown-linux-musl",
+]
+
+[workspace.metadata.cargo-fc.subcommands.lint]
+# A warning on any target fails the lint run, while builds and tests keep warnings as warnings.
+pedantic = true
+
+[workspace.metadata.cargo-fc.subcommands.udeps]
+maximal_features = true
