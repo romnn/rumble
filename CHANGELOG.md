@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.4.0
+
 - **Breaking: the project is now called `rumble`.** It continues `rustle`, and the command is `rumble`.
 - **Breaking: rumble exits when the audio server goes away.** Run it as a service that restarts it, as the README shows.
 - **Breaking: `--suspend-cpu` suspends below the given load.** It used to suspend above it.
