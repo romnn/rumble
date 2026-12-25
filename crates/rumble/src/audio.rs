@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use color_eyre::eyre::{self, OptionExt as _, WrapErr as _};
 use pulseaudio::protocol::{self, stream::BufferAttr, stream::StreamFlags};
-use pulseaudio::{AsPlaybackSource as _, Client, RecordStream};
+use pulseaudio::{AsPlaybackSource as _, Client, PlaybackStream, RecordStream};
 
 use crate::tone::Tone;
 
@@ -53,8 +53,8 @@ impl Server {
             .wrap_err("failed to look up the default output")
     }
 
-    /// Plays the tone on the default output, and returns once it has been heard to its end.
-    pub(crate) async fn play(&self, tone: Tone, duration: Duration) -> eyre::Result<()> {
+    /// Starts to play the tone on the default output.
+    pub(crate) async fn play(&self, tone: Tone, duration: Duration) -> eyre::Result<Playing> {
         let params = protocol::PlaybackStreamParams {
             sample_spec: mono(PLAYBACK_RATE),
             channel_map: protocol::ChannelMap::mono(),
@@ -77,7 +77,7 @@ impl Server {
             .create_playback_stream(params, source.as_playback_source())
             .await
             .wrap_err("failed to open the output")?;
-        stream.play_all().await.wrap_err("failed to play the tone")
+        Ok(Playing { stream })
     }
 
     /// Starts listening to the output whose monitor is `monitor`.
@@ -116,6 +116,21 @@ impl Server {
             level,
             stream,
         })
+    }
+}
+
+/// A tone that plays until it ends or this is dropped.
+pub(crate) struct Playing {
+    stream: PlaybackStream,
+}
+
+impl Playing {
+    /// Returns once the tone has been heard to its end.
+    pub(crate) async fn finish(self) -> eyre::Result<()> {
+        self.stream
+            .play_all()
+            .await
+            .wrap_err("failed to play the tone")
     }
 }
 
