@@ -1,12 +1,12 @@
 //! Playing to and listening on the default output of a PulseAudio server, or of PipeWire's
 //! PulseAudio interface.
 
-use std::ffi::CStr;
+use std::ffi::CString;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use color_eyre::eyre::{self, WrapErr as _};
+use color_eyre::eyre::{self, OptionExt as _, WrapErr as _};
 use pulseaudio::protocol::{self, stream::BufferAttr, stream::StreamFlags};
 use pulseaudio::{AsPlaybackSource as _, Client, RecordStream};
 
@@ -17,9 +17,6 @@ const PLAYBACK_RATE: u32 = 48_000;
 
 /// The rate the output is listened to at, enough to tell sound from silence.
 const LISTEN_RATE: u32 = 8_000;
-
-/// The name every server gives the source that carries what the default output plays.
-const DEFAULT_MONITOR: &CStr = c"@DEFAULT_MONITOR@";
 
 const BYTES_PER_SAMPLE: usize = size_of::<f32>();
 
@@ -39,8 +36,19 @@ impl Server {
     ///
     /// An output that went away and came back has a new one, even under the same name.
     pub(crate) async fn default_monitor(&self) -> eyre::Result<u32> {
+        let server = self
+            .client
+            .server_info()
+            .await
+            .wrap_err("failed to look up the default output")?;
+        let name = server
+            .default_sink_name
+            .ok_or_eyre("the audio server has no default output")?;
+        // The output's own description has this index too, but the crate cannot read one that
+        // offers TrueHD or DTS-HD.
+        let monitor = CString::new([name.as_bytes(), b".monitor"].concat())?;
         self.client
-            .lookup_source_by_name(DEFAULT_MONITOR.to_owned())
+            .lookup_source_by_name(monitor)
             .await
             .wrap_err("failed to look up the default output")
     }
@@ -72,13 +80,13 @@ impl Server {
         stream.play_all().await.wrap_err("failed to play the tone")
     }
 
-    /// Starts listening to what the default output plays, whose monitor is `monitor`.
+    /// Starts listening to the output whose monitor is `monitor`.
     pub(crate) async fn listen(&self, monitor: u32) -> eyre::Result<Listener> {
         let level = Arc::new(AtomicU32::new(0));
         let params = protocol::RecordStreamParams {
             sample_spec: mono(LISTEN_RATE),
             channel_map: protocol::ChannelMap::mono(),
-            source_name: Some(DEFAULT_MONITOR.to_owned()),
+            source_index: Some(monitor),
             buffer_attr: BufferAttr {
                 // A tenth of a second, so that the level is never long out of date.
                 fragment_size: LISTEN_RATE / 10 * 4,
@@ -102,7 +110,7 @@ impl Server {
                 }
             })
             .await
-            .wrap_err("failed to listen to the default output")?;
+            .wrap_err("failed to listen to the output")?;
         Ok(Listener {
             monitor,
             level,
@@ -113,10 +121,7 @@ impl Server {
 
 /// Measures how loud one output plays, and hears nothing more once that output is gone.
 pub(crate) struct Listener {
-    /// The default output's monitor when the listener started.
-    ///
-    /// The stream's own source can be another one, such as the monitor of a filter that PipeWire
-    /// puts in front of the output.
+    /// The output's monitor.
     monitor: u32,
     level: Arc<AtomicU32>,
     stream: RecordStream,
