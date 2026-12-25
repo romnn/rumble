@@ -1,13 +1,13 @@
 //! Playing to and listening on the default output of a PulseAudio server, or of PipeWire's
 //! PulseAudio interface.
 
-use std::ffi::{CStr, CString};
+use std::ffi::CString;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use color_eyre::eyre::{self, OptionExt as _, WrapErr as _};
-use pulseaudio::protocol::{self, stream::BufferAttr};
+use pulseaudio::protocol::{self, stream::BufferAttr, stream::StreamFlags};
 use pulseaudio::{AsPlaybackSource as _, Client, RecordStream};
 
 use crate::tone::Tone;
@@ -32,13 +32,25 @@ impl Server {
         Ok(Self { client })
     }
 
-    pub(crate) async fn default_sink(&self) -> eyre::Result<CString> {
-        self.client
+    /// Returns the index of the source that carries what the default output plays.
+    ///
+    /// An output that went away and came back has a new one, even under the same name.
+    pub(crate) async fn default_monitor(&self) -> eyre::Result<u32> {
+        let server = self
+            .client
             .server_info()
             .await
-            .wrap_err("failed to ask for the default output")?
+            .wrap_err("failed to look up the default output")?;
+        let name = server
             .default_sink_name
-            .ok_or_eyre("there is no default output")
+            .ok_or_eyre("the audio server has no default output")?;
+        // The output's own description has this index too, but the crate cannot read one that
+        // offers TrueHD or DTS-HD.
+        let monitor = CString::new([name.as_bytes(), b".monitor"].concat())?;
+        self.client
+            .lookup_source_by_name(monitor)
+            .await
+            .wrap_err("failed to look up the default output")
     }
 
     /// Plays the tone on the default output, and returns once it has been heard to its end.
@@ -46,7 +58,6 @@ impl Server {
         let params = protocol::PlaybackStreamParams {
             sample_spec: mono(PLAYBACK_RATE),
             channel_map: protocol::ChannelMap::mono(),
-            cvolume: Some(protocol::ChannelVolume::norm(1)),
             sink_name: Some(protocol::DEFAULT_SINK.to_owned()),
             ..Default::default()
         };
@@ -69,16 +80,22 @@ impl Server {
         stream.play_all().await.wrap_err("failed to play the tone")
     }
 
-    /// Starts listening to what `sink` plays.
-    pub(crate) async fn listen(&self, sink: CString) -> eyre::Result<Listener> {
+    /// Starts listening to the output whose monitor is `monitor`.
+    pub(crate) async fn listen(&self, monitor: u32) -> eyre::Result<Listener> {
         let level = Arc::new(AtomicU32::new(0));
         let params = protocol::RecordStreamParams {
             sample_spec: mono(LISTEN_RATE),
             channel_map: protocol::ChannelMap::mono(),
-            source_name: Some(monitor_of(&sink)?),
+            source_index: Some(monitor),
             buffer_attr: BufferAttr {
                 // A tenth of a second, so that the level is never long out of date.
                 fragment_size: LISTEN_RATE / 10 * 4,
+                ..Default::default()
+            },
+            flags: StreamFlags {
+                // Without it, PulseAudio moves the stream to the default source, often a microphone,
+                // when the output goes away.
+                no_move: true,
                 ..Default::default()
             },
             ..Default::default()
@@ -93,37 +110,33 @@ impl Server {
                 }
             })
             .await
-            .wrap_err_with(|| format!("failed to listen to {}", sink.to_string_lossy()))?;
+            .wrap_err("failed to listen to the output")?;
         Ok(Listener {
-            sink,
+            monitor,
             level,
             stream,
         })
     }
 }
 
-/// Measures how loud an output plays.
+/// Measures how loud one output plays, and hears nothing more once that output is gone.
 pub(crate) struct Listener {
-    sink: CString,
+    /// The output's monitor.
+    monitor: u32,
     level: Arc<AtomicU32>,
     stream: RecordStream,
 }
 
 impl Listener {
-    pub(crate) fn sink(&self) -> &CStr {
-        &self.sink
+    /// Returns whether it still hears the output whose monitor is `monitor`.
+    pub(crate) async fn hears(&self, monitor: u32) -> bool {
+        // The crate does not tell when the server ends a stream, but the server no longer knows it.
+        self.monitor == monitor && self.stream.timing_info().await.is_ok()
     }
 
     /// Returns the highest level since the last call, where 1.0 is full scale.
     pub(crate) fn take_level(&self) -> f32 {
         f32::from_bits(self.level.swap(0, Ordering::Relaxed))
-    }
-
-    pub(crate) async fn stop(self) -> eyre::Result<()> {
-        self.stream
-            .delete()
-            .await
-            .wrap_err("failed to stop listening")
     }
 }
 
@@ -133,13 +146,6 @@ fn mono(sample_rate: u32) -> protocol::SampleSpec {
         channels: 1,
         sample_rate,
     }
-}
-
-/// Returns the source that carries what a sink plays.
-fn monitor_of(sink: &CStr) -> eyre::Result<CString> {
-    let mut name = sink.to_bytes().to_vec();
-    name.extend_from_slice(b".monitor");
-    CString::new(name).wrap_err("the output's name holds a zero byte")
 }
 
 fn peak(bytes: &[u8]) -> f32 {
@@ -162,13 +168,5 @@ mod tests {
             .collect();
         assert_eq!(peak(&bytes).to_bits(), 0.5_f32.to_bits());
         assert_eq!(peak(&[]).to_bits(), 0.0_f32.to_bits());
-    }
-
-    #[test]
-    fn a_sinks_monitor_carries_its_name() {
-        assert_eq!(
-            monitor_of(c"speaker").unwrap().as_c_str(),
-            c"speaker.monitor"
-        );
     }
 }
