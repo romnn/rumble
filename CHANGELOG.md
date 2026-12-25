@@ -3,6 +3,8 @@
 ## Unreleased
 
 - **The tone fades in and out.** It used to start and stop at full level, which clicked with many lengths and frequencies.
+- **It never listens to a microphone.** When the output went away, PulseAudio could move rumble to the default microphone, and rumble then suspended the computer during playback. It now follows the default output, also when that comes back under the same name.
+- **The tone leaves the volume alone.** With PulseAudio's flat volumes, the first tone turned the output up to 100%.
 
 ## v0.4.0
 

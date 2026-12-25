@@ -97,7 +97,7 @@ async fn run(args: &Args) -> eyre::Result<()> {
         sleep(check_interval);
 
         if args.listens() {
-            let listener = follow_default_sink(&server, &mut listener).await?;
+            let listener = follow_default_output(&server, &mut listener).await?;
             let level = listener.take_level();
             debug!("level {level}, silent for {:?}", last_sound.elapsed());
             if level >= args.threshold {
@@ -130,20 +130,19 @@ async fn run(args: &Args) -> eyre::Result<()> {
     }
 }
 
-/// Returns a listener on the default output, moving it when the default has changed.
-async fn follow_default_sink<'a>(
+/// Returns a listener on the default output, replacing one on an output that is no longer it.
+async fn follow_default_output<'a>(
     server: &Server,
     listener: &'a mut Option<Listener>,
 ) -> eyre::Result<&'a Listener> {
-    let sink = server.default_sink().await?;
-    if let Some(stale) = listener.take_if(|listener| listener.sink() != sink.as_c_str()) {
-        stale.stop().await?;
-    }
+    let monitor = server.default_monitor().await?;
+    // The stream of an output that is gone has ended, so there is nothing to wait for.
+    listener.take_if(|listener| listener.source() != monitor);
     if let Some(listener) = listener {
         Ok(listener)
     } else {
-        info!("listening to {}", sink.to_string_lossy());
-        Ok(listener.insert(server.listen(sink).await?))
+        info!("listening to source {monitor}");
+        Ok(listener.insert(server.listen().await?))
     }
 }
 
