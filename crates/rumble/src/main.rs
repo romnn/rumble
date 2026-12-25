@@ -89,12 +89,11 @@ async fn run(args: &Args) -> eyre::Result<()> {
     };
     let check_interval = Duration::from_secs(args.check_interval);
     let mut listener = None;
-    let mut cpu = Cpu::new();
+    let mut system = System::new();
+    // Usage is measured between two refreshes, so the first only sets the start.
+    system.refresh_cpu_usage();
     let mut last_signal = Instant::now();
-    let mut silence = Silence {
-        start: Instant::now(),
-        load: Load::default(),
-    };
+    let mut silence = Silence::new(Instant::now());
     // Kept, because dropping it would stop the tone.
     let mut endless_tone = None;
 
@@ -102,21 +101,19 @@ async fn run(args: &Args) -> eyre::Result<()> {
         sleep(check_interval);
 
         if args.listens() {
-            let listener = follow_default_output(&server, &mut listener).await?;
+            let listener = follow_default_output(&server, &mut listener, tone).await?;
             let level = listener.take_level();
             debug!("level {level}");
-            // An endless tone is part of what the output plays, but it is not sound to wait for.
-            let own_level = endless_tone.as_ref().map_or(0.0, |_| tone.amplitude);
-            if level - own_level >= args.threshold {
+            if level >= args.threshold.into() {
                 last_signal = Instant::now();
-                silence.restart(Instant::now());
+                silence = Silence::new(Instant::now());
             }
         }
 
         if args.minutes_until_suspend > 0 {
-            silence.load.add(cpu.busiest_core_percent());
             let length = minutes(args.minutes_until_suspend);
-            if let Some(load) = silence.finish(Instant::now(), length) {
+            let load = busiest_core_percent(&mut system);
+            if let Some(load) = silence.sample(Instant::now(), load, length) {
                 debug!("silent for {length:?}, with the busiest core at {load}%");
                 if args.suspend_cpu == 0.0 || load <= args.suspend_cpu {
                     suspend()?;
@@ -127,14 +124,16 @@ async fn run(args: &Args) -> eyre::Result<()> {
         if endless_tone.is_none() && last_signal.elapsed() >= minutes(args.minutes_of_silence) {
             debug!("playing {tone:?} for {:?}", args.pulse_duration);
             let playing = server.play(tone, args.pulse_duration).await?;
+            // Only a suspend is left to wait for beside an endless tone.
             if args.pulse_duration.is_zero() && args.minutes_until_suspend > 0 {
                 endless_tone = Some(playing);
-                continue;
+            } else {
+                playing.finish().await?;
             }
-            playing.finish().await?;
             last_signal = Instant::now();
             if let Some(listener) = &listener {
-                // The end of the tone still arrives a moment later, and is not sound to wait for.
+                // The listener hears the tone fade in and out, a moment later, but that is not
+                // sound to wait for.
                 sleep(Duration::from_secs(1));
                 listener.take_level();
             }
@@ -146,6 +145,7 @@ async fn run(args: &Args) -> eyre::Result<()> {
 async fn follow_default_output<'a>(
     server: &Server,
     listener: &'a mut Option<Listener>,
+    tone: Tone,
 ) -> eyre::Result<&'a Listener> {
     let monitor = server.default_monitor().await?;
     if let Some(current) = listener
@@ -157,7 +157,7 @@ async fn follow_default_output<'a>(
         Ok(listener)
     } else {
         info!("listening to source {monitor}");
-        Ok(listener.insert(server.listen(monitor).await?))
+        Ok(listener.insert(server.listen(monitor, tone).await?))
     }
 }
 
@@ -174,69 +174,44 @@ fn suspend() -> eyre::Result<()> {
 /// A stretch of time without sound, and how busy the computer was during it.
 struct Silence {
     start: Instant,
-    load: Load,
+    /// The sum of the load samples in percent.
+    load: f32,
+    samples: f32,
 }
 
 impl Silence {
-    fn restart(&mut self, now: Instant) {
-        *self = Self {
-            start: now,
-            load: Load::default(),
-        };
+    fn new(start: Instant) -> Self {
+        Self {
+            start,
+            load: 0.0,
+            samples: 0.0,
+        }
     }
 
-    /// Returns the average load once the silence has lasted for `length`, and starts the next one.
+    /// Adds a sample of the load in percent.
+    /// Once the silence has lasted for `length`, returns its average load and starts the next one.
     ///
     /// Work that ended long ago therefore never counts against a later silence.
-    fn finish(&mut self, now: Instant, length: Duration) -> Option<f32> {
+    fn sample(&mut self, now: Instant, load: f32, length: Duration) -> Option<f32> {
+        self.load += load;
+        self.samples += 1.0;
         if now.duration_since(self.start) < length {
             return None;
         }
-        let average = self.load.average();
-        self.restart(now);
+        let average = self.load / self.samples;
+        *self = Self::new(now);
         Some(average)
     }
 }
 
-/// An average of load samples in percent.
-#[derive(Default)]
-struct Load {
-    sum_percent: f32,
-    samples: f32,
-}
-
-impl Load {
-    fn add(&mut self, percent: f32) {
-        self.sum_percent += percent;
-        self.samples += 1.0;
-    }
-
-    fn average(&self) -> f32 {
-        self.sum_percent / self.samples
-    }
-}
-
-/// The processor's usage, measured from one reading to the next.
-struct Cpu {
-    system: System,
-}
-
-impl Cpu {
-    fn new() -> Self {
-        let mut system = System::new();
-        // The first reading only sets the start.
-        system.refresh_cpu_usage();
-        Self { system }
-    }
-
-    fn busiest_core_percent(&mut self) -> f32 {
-        self.system.refresh_cpu_usage();
-        self.system
-            .cpus()
-            .iter()
-            .map(sysinfo::Cpu::cpu_usage)
-            .fold(0.0, f32::max)
-    }
+/// Returns how busy the busiest core was since the last refresh.
+fn busiest_core_percent(system: &mut System) -> f32 {
+    system.refresh_cpu_usage();
+    system
+        .cpus()
+        .iter()
+        .map(sysinfo::Cpu::cpu_usage)
+        .fold(0.0, f32::max)
 }
 
 #[cfg(test)]
@@ -267,16 +242,13 @@ mod tests {
     fn work_that_ended_does_not_count_against_a_later_silence() {
         let begin = Instant::now();
         let hour = Duration::from_secs(3600);
-        let mut silence = Silence {
-            start: begin,
-            load: Load::default(),
-        };
+        let mut silence = Silence::new(begin);
         let mut loads = Vec::new();
         // Ten and a half busy hours, then nothing but a little background work.
         for second in 1..=13 * 3600 {
             let now = begin + Duration::from_secs(second);
-            silence.load.add(if second <= 37_800 { 100.0 } else { 5.0 });
-            loads.extend(silence.finish(now, hour));
+            let load = if second <= 37_800 { 100.0 } else { 5.0 };
+            loads.extend(silence.sample(now, load, hour));
         }
 
         assert_eq!(loads.len(), 13);
@@ -284,22 +256,5 @@ mod tests {
         // The hour in which the work ended is half busy, and the next one is idle.
         assert!((45.0..60.0).contains(&loads[10]), "{loads:?}");
         assert!(loads[11] < 6.0, "{loads:?}");
-    }
-
-    #[test]
-    fn sound_starts_the_silence_over() {
-        let begin = Instant::now();
-        let after = |seconds| begin + Duration::from_secs(seconds);
-        let mut silence = Silence {
-            start: begin,
-            load: Load::default(),
-        };
-        silence.load.add(100.0);
-        silence.restart(after(50));
-        silence.load.add(5.0);
-
-        assert!(silence.finish(after(60), Duration::from_secs(60)).is_none());
-        let load = silence.finish(after(110), Duration::from_secs(60)).unwrap();
-        assert!((load - 5.0).abs() < f32::EPSILON);
     }
 }

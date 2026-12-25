@@ -52,6 +52,45 @@ impl Tone {
     }
 }
 
+/// Takes one frequency out of a signal and leaves the rest of it nearly as it is.
+///
+/// This is the usual second-order notch filter, about 10 Hz wide.
+/// It needs a tenth of a second to settle.
+pub(crate) struct Notch {
+    /// Twice the cosine of the angle that the frequency turns by from one sample to the next.
+    turn: f64,
+    /// Half the notch's width as an angle, which is also how fast the filter settles.
+    width: f64,
+    /// The last two samples that went in and came out, the newer one first.
+    before: [f64; 2],
+    after: [f64; 2],
+}
+
+impl Notch {
+    pub(crate) fn new(frequency_hz: f32, sample_rate: u32) -> Self {
+        let angle =
+            |frequency_hz: f64| std::f64::consts::TAU * frequency_hz / f64::from(sample_rate);
+        Self {
+            turn: 2.0 * angle(frequency_hz.into()).cos(),
+            width: angle(5.0),
+            before: [0.0; 2],
+            after: [0.0; 2],
+        }
+    }
+
+    pub(crate) fn filter(&mut self, sample: f32) -> f64 {
+        let sample = f64::from(sample);
+        let [before, long_before] = self.before;
+        let [after, long_after] = self.after;
+        let filtered = (sample - self.turn * before + long_before + self.turn * after
+            - (1.0 - self.width) * long_after)
+            / (1.0 + self.width);
+        self.before = [sample, before];
+        self.after = [filtered, after];
+        filtered
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

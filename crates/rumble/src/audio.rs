@@ -3,14 +3,14 @@
 
 use std::ffi::CString;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use color_eyre::eyre::{self, OptionExt as _, WrapErr as _};
 use pulseaudio::protocol::{self, stream::BufferAttr, stream::StreamFlags};
 use pulseaudio::{AsPlaybackSource as _, Client, PlaybackStream, RecordStream};
 
-use crate::tone::Tone;
+use crate::tone::{Notch, Tone};
 
 /// The rate the tone is generated at, which every server plays without much resampling.
 const PLAYBACK_RATE: u32 = 48_000;
@@ -80,9 +80,10 @@ impl Server {
         Ok(Playing { stream })
     }
 
-    /// Starts listening to the output whose monitor is `monitor`.
-    pub(crate) async fn listen(&self, monitor: u32) -> eyre::Result<Listener> {
-        let level = Arc::new(AtomicU32::new(0));
+    /// Starts listening to the output whose monitor is `monitor`, for everything but `tone`.
+    pub(crate) async fn listen(&self, monitor: u32, tone: Tone) -> eyre::Result<Listener> {
+        let level = Arc::new(AtomicU64::new(0));
+        let mut notch = Notch::new(tone.frequency_hz, LISTEN_RATE);
         let params = protocol::RecordStreamParams {
             sample_spec: mono(LISTEN_RATE),
             channel_map: protocol::ChannelMap::mono(),
@@ -106,7 +107,7 @@ impl Server {
                 let level = Arc::clone(&level);
                 move |bytes: &[u8]| {
                     // The bits of non-negative floats sort as the floats themselves do.
-                    level.fetch_max(peak(bytes).to_bits(), Ordering::Relaxed);
+                    level.fetch_max(peak(bytes, &mut notch).to_bits(), Ordering::Relaxed);
                 }
             })
             .await
@@ -138,7 +139,7 @@ impl Playing {
 pub(crate) struct Listener {
     /// The output's monitor.
     monitor: u32,
-    level: Arc<AtomicU32>,
+    level: Arc<AtomicU64>,
     stream: RecordStream,
 }
 
@@ -150,8 +151,8 @@ impl Listener {
     }
 
     /// Returns the highest level since the last call, where 1.0 is full scale.
-    pub(crate) fn take_level(&self) -> f32 {
-        f32::from_bits(self.level.swap(0, Ordering::Relaxed))
+    pub(crate) fn take_level(&self) -> f64 {
+        f64::from_bits(self.level.swap(0, Ordering::Relaxed))
     }
 }
 
@@ -163,25 +164,61 @@ fn mono(sample_rate: u32) -> protocol::SampleSpec {
     }
 }
 
-fn peak(bytes: &[u8]) -> f32 {
+fn peak(bytes: &[u8], notch: &mut Notch) -> f64 {
     let (samples, _) = bytes.as_chunks::<BYTES_PER_SAMPLE>();
     samples
         .iter()
-        .map(|sample| f32::from_le_bytes(*sample).abs())
-        .fold(0.0, f32::max)
+        .map(|sample| notch.filter(f32::from_le_bytes(*sample)).abs())
+        .fold(0.0, f64::max)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const TONE: Tone = Tone {
+        frequency_hz: 20.0,
+        amplitude: 0.05,
+    };
+
+    /// Returns the level of the last tenth of a second of these samples, as a listener takes it.
+    fn level(samples: impl Iterator<Item = f32>) -> f64 {
+        let bytes: Vec<u8> = samples.flat_map(f32::to_le_bytes).collect();
+        let mut notch = Notch::new(TONE.frequency_hz, LISTEN_RATE);
+        bytes
+            .chunks(LISTEN_RATE as usize / 10 * BYTES_PER_SAMPLE)
+            .map(|fragment| peak(fragment, &mut notch))
+            .last()
+            .unwrap()
+    }
+
+    /// Whatever the output's volume makes of the tone, only other sound has a level.
     #[test]
-    fn peak_is_the_loudest_sample_whatever_its_sign() {
-        let bytes: Vec<u8> = [0.1_f32, -0.5, 0.25]
-            .into_iter()
-            .flat_map(f32::to_le_bytes)
-            .collect();
-        assert_eq!(peak(&bytes).to_bits(), 0.5_f32.to_bits());
-        assert_eq!(peak(&[]).to_bits(), 0.0_f32.to_bits());
+    fn the_tone_itself_has_no_level() {
+        let second = LISTEN_RATE as usize;
+        for volume in [0.1, 1.0, 1.5] {
+            let tone = || {
+                TONE.samples(LISTEN_RATE, Duration::ZERO)
+                    .take(second)
+                    .map(move |sample| sample * volume)
+            };
+            assert!(level(tone()) < 0.0001, "the tone at volume {volume}");
+
+            let other = Tone {
+                frequency_hz: 440.0,
+                amplitude: 0.01,
+            };
+            let both = tone().zip(other.samples(LISTEN_RATE, Duration::ZERO));
+            let heard = level(both.map(|(tone, other)| tone + other));
+            assert!((0.0095..0.0105).contains(&heard), "heard {heard}");
+        }
+    }
+
+    #[test]
+    fn a_level_is_the_loudest_sample_whatever_its_sign() {
+        // Too short for the filter to change much.
+        let heard = level([0.1_f32, -0.5, 0.25].into_iter());
+        assert!((0.49..0.51).contains(&heard), "heard {heard}");
+        assert_eq!(level([0.0_f32].into_iter()).to_bits(), 0.0_f64.to_bits());
     }
 }
