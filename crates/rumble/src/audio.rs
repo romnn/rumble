@@ -72,8 +72,8 @@ impl Server {
         stream.play_all().await.wrap_err("failed to play the tone")
     }
 
-    /// Starts listening to what the default output plays.
-    pub(crate) async fn listen(&self) -> eyre::Result<Listener> {
+    /// Starts listening to what the default output plays, whose monitor is `monitor`.
+    pub(crate) async fn listen(&self, monitor: u32) -> eyre::Result<Listener> {
         let level = Arc::new(AtomicU32::new(0));
         let params = protocol::RecordStreamParams {
             sample_spec: mono(LISTEN_RATE),
@@ -103,21 +103,30 @@ impl Server {
             })
             .await
             .wrap_err("failed to listen to the default output")?;
-        Ok(Listener { level, stream })
+        Ok(Listener {
+            monitor,
+            level,
+            stream,
+        })
     }
 }
 
 /// Measures how loud one output plays, and hears nothing more once that output is gone.
 pub(crate) struct Listener {
+    /// The default output's monitor when the listener started.
+    ///
+    /// The stream's own source can be another one, such as the monitor of a filter that PipeWire
+    /// puts in front of the output.
+    monitor: u32,
     level: Arc<AtomicU32>,
     stream: RecordStream,
 }
 
 impl Listener {
-    /// Returns the index of the source it listens to.
-    pub(crate) fn source(&self) -> u32 {
-        // The crate names it after the sink of a playback stream.
-        self.stream.sink()
+    /// Returns whether it still hears the output whose monitor is `monitor`.
+    pub(crate) async fn hears(&self, monitor: u32) -> bool {
+        // The crate does not tell when the server ends a stream, but the server no longer knows it.
+        self.monitor == monitor && self.stream.timing_info().await.is_ok()
     }
 
     /// Returns the highest level since the last call, where 1.0 is full scale.

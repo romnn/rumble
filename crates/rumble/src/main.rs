@@ -136,13 +136,16 @@ async fn follow_default_output<'a>(
     listener: &'a mut Option<Listener>,
 ) -> eyre::Result<&'a Listener> {
     let monitor = server.default_monitor().await?;
-    // The stream of an output that is gone has ended, so there is nothing to wait for.
-    listener.take_if(|listener| listener.source() != monitor);
+    if let Some(current) = listener
+        && !current.hears(monitor).await
+    {
+        *listener = None;
+    }
     if let Some(listener) = listener {
         Ok(listener)
     } else {
         info!("listening to source {monitor}");
-        Ok(listener.insert(server.listen().await?))
+        Ok(listener.insert(server.listen(monitor).await?))
     }
 }
 
