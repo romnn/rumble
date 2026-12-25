@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The tone fades in and out.** It used to start and stop at full level, which clicked with many lengths and frequencies.
+
 ## v0.4.0
 
 - **Breaking: the project is now called `rumble`.** It continues `rustle`, and the command is `rumble`.
