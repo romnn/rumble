@@ -91,7 +91,7 @@ mod tests {
                 );
             }
 
-            // The first and last hundredth of a second are next to silent.
+            // The first and last two milliseconds are next to silent.
             let edge = tone.amplitude / 10.0;
             let (start, end) = (&samples[..100], &samples[samples.len() - 100..]);
             assert!(start.iter().chain(end).all(|sample| sample.abs() < edge));
